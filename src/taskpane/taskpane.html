@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gemini IA pour Excel</title>
+    <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <link href="taskpane.css" rel="stylesheet" type="text/css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <h1>Gemini Excel</h1>
+            <span id="active-model-badge" class="model-badge">gemini-helium</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-new-chat" class="icon-btn" title="Nouvelle conversation" type="button">
+            Nouveau
+          </button>
+          <button id="btn-lock" class="icon-btn hidden" title="Verrouiller le coffre" type="button">
+            Verrouiller
+          </button>
+          <button id="btn-settings" class="icon-btn" title="Réglages API et sécurité" type="button">
+            Réglages
+          </button>
+        </div>
+      </header>
+
+      <!-- Écran de déverrouillage du coffre chiffré -->
+      <section id="view-unlock" class="panel-view hidden">
+        <div class="card">
+          <h2>Coffre verrouillé</h2>
+          <p class="muted">
+            Vos identifiants API sont chiffrés localement (AES-256-GCM). Saisissez votre mot de passe maître
+            pour cette session.
+          </p>
+          <form id="form-unlock" class="stack">
+            <label class="field">
+              <span>Mot de passe maître</span>
+              <input id="input-unlock-password" type="password" autocomplete="current-password" required />
+            </label>
+            <div id="unlock-error" class="alert alert-error hidden"></div>
+            <div class="row-actions">
+              <button type="submit" class="btn btn-primary">Déverrouiller</button>
+              <button id="btn-unlock-wipe" type="button" class="btn btn-danger-ghost">
+                Oublier les clés
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Vue Chat principale -->
+      <main id="view-chat" class="chat-view">
+        <div id="setup-banner" class="alert alert-warn hidden">
+          Aucune API configurée. Ouvrez <strong>Réglages</strong> pour saisir votre compte de service Vertex AI
+          ou votre clé API Gemini.
+        </div>
+
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite">
+          <div class="empty-state">
+            <p class="empty-title">Prêt à piloter votre classeur</p>
+            <p class="muted">
+              Exemples : « Résume mes dépenses du mois par catégorie » ou « Crée une feuille Synthèse avec
+              des formules SUMIFS ».
+            </p>
+          </div>
+        </div>
+
+        <div id="status-bar" class="status-bar hidden">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="status-text">Gemini réfléchit...</span>
+        </div>
+
+        <form id="form-chat" class="composer">
+          <textarea
+            id="chat-input"
+            rows="2"
+            placeholder="Posez une question ou demandez une action dans Excel... (Entrée pour envoyer, Maj+Entrée pour saut de ligne)"
+          ></textarea>
+          <button id="btn-send" type="submit" class="btn btn-primary">Envoyer</button>
+        </form>
+      </main>
+
+      <!-- Vue Réglages -->
+      <section id="view-settings" class="panel-view hidden">
+        <div class="settings-header">
+          <h2>Réglages API &amp; Sécurité</h2>
+          <button id="btn-close-settings" type="button" class="icon-btn">Retour au chat</button>
+        </div>
+
+        <form id="form-settings" class="stack">
+          <div class="card stack">
+            <h3>Fournisseur IA</h3>
+            <div class="import-box">
+              <input id="input-import-file" type="file" accept=".json,.env,.txt" class="hidden" />
+              <button id="btn-import-file" type="button" class="btn btn-secondary">
+                Importer un fichier de clés (.json GCP ou .env)
+              </button>
+              <span class="muted">Lecture 100 % locale (compte de service JSON ou GEMINI_API_KEY).</span>
+            </div>
+            <label class="field">
+              <span>API à utiliser</span>
+              <select id="select-provider">
+                <option value="vertex-ai">Vertex AI (Compte de service GCP — comme Clasp Folders)</option>
+                <option value="gemini-api">Google AI Studio (Clé API Gemini — @google/genai)</option>
+              </select>
+            </label>
+
+            <!-- Bloc Vertex AI -->
+            <div id="fields-vertex" class="stack">
+              <label class="field">
+                <span>Coller le JSON complet du compte de service GCP (remplissage auto)</span>
+                <textarea
+                  id="input-sa-json"
+                  rows="3"
+                  placeholder='{"type":"service_account","project_id":"...","client_email":"...","private_key":"..."}'
+                ></textarea>
+              </label>
+              <button id="btn-parse-sa" type="button" class="btn btn-secondary">
+                Extraire projet / email / clé privée
+              </button>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>Projet GCP</span>
+                  <input id="input-vertex-project" type="text" placeholder="lumapps-internal-vertex" />
+                </label>
+                <label class="field">
+                  <span>Région Vertex</span>
+                  <input id="input-vertex-location" type="text" placeholder="europe-west1" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Email du compte de service</span>
+                <input id="input-vertex-email" type="text" placeholder="...@....iam.gserviceaccount.com" />
+              </label>
+              <label class="field">
+                <span>Clé privée PEM</span>
+                <textarea
+                  id="input-vertex-key"
+                  rows="3"
+                  placeholder="-----BEGIN PRIVATE KEY-----&#10;..."
+                ></textarea>
+              </label>
+            </div>
+
+            <!-- Bloc Google AI Studio -->
+            <div id="fields-gemini-api" class="stack hidden">
+              <label class="field">
+                <span>Clé API Google AI Studio (projet avec facturation activée)</span>
+                <input id="input-gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
+              </label>
+              <p class="hint">
+                Utilisez impérativement une clé issue d'un projet avec facturation activée (pas le tier gratuit)
+                pour protéger la confidentialité de vos comptes personnels.
+              </p>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <h3>Modèle &amp; Comportement</h3>
+            <label class="field">
+              <span>Modèle Gemini</span>
+              <input id="input-model" type="text" list="model-suggestions" value="gemini-helium" required />
+              <datalist id="model-suggestions">
+                <option value="gemini-helium"></option>
+                <option value="gemini-4-hydrogen"></option>
+                <option value="gemini-4-neon"></option>
+                <option value="gemini-4-carbon"></option>
+                <option value="gemini-3.8-flash"></option>
+                <option value="gemini-3.5-flash"></option>
+                <option value="gemini-2.5-flash"></option>
+              </datalist>
+            </label>
+
+            <label class="field">
+              <span>Niveau de réflexion (thinking)</span>
+              <select id="select-thinking">
+                <option value="default">Par défaut (automatique)</option>
+                <option value="off">Désactivé (plus rapide)</option>
+                <option value="low">Faible</option>
+                <option value="medium">Moyen</option>
+                <option value="high">Élevé</option>
+              </select>
+            </label>
+
+            <label class="checkbox-field">
+              <input id="check-confirm-writes" type="checkbox" checked />
+              <span>Toujours confirmer avant toute écriture dans Excel</span>
+            </label>
+          </div>
+
+          <div class="card stack">
+            <h3>Sécurité locale (Coffre chiffré)</h3>
+            <p class="muted">
+              Option recommandée : définissez un mot de passe maître pour chiffrer vos clés en AES-256-GCM
+              dans le stockage local. Rien n'est jamais enregistré dans le fichier Excel.
+            </p>
+            <label class="field">
+              <span>Mot de passe maître (laisser vide pour stockage local non chiffré)</span>
+              <input
+                id="input-master-password"
+                type="password"
+                placeholder="Min. 4 caractères"
+                autocomplete="new-password"
+              />
+            </label>
+          </div>
+
+          <div id="settings-feedback" class="alert hidden"></div>
+
+          <div class="row-actions">
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+            <button id="btn-test-connection" type="button" class="btn btn-secondary">
+              Tester la connexion
+            </button>
+            <button id="btn-wipe-secrets" type="button" class="btn btn-danger-ghost">
+              Effacer les clés
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </body>
+</html>

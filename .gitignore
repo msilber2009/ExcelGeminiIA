@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+lib/
+*.tsbuildinfo
+
+# Secrets & environment files (NEVER commit)
+.env
+.env.*
+*.env
+*secret*
+*credentials*
+*service-account*.json
+*.pem
+*.key
+
+# Logs & OS files
+npm-debug.log*
+yarn-debug.log*
+.DS_Store
+Thumbs.db
+*.log
+
+# Local IDE / test caches
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+coverage/

@@ -1,0 +1,15 @@
+{
+  "env": {
+    "browser": true,
+    "es2020": true
+  },
+  "plugins": [
+    "office-addins"
+  ],
+  "extends": [
+    "plugin:office-addins/recommended"
+  ],
+  "rules": {
+    "no-undef": "off"
+  }
+}
