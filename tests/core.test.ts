@@ -54,8 +54,30 @@ describe("Markdown renderer", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("<strong>120,50 €</strong>");
-    expect(html).toContain("<table class=\"md-table\">");
+    expect(html).toContain('<table class="md-table">');
     expect(html).toContain("<code>80 €</code>");
+  });
+
+  it("renders #### headings, tables without preceding blank line, hr, blockquote, and strikethrough", () => {
+    const md = [
+      "#### Détail par catégorie",
+      "Voici le résumé :",
+      "| Poste | Montant |",
+      "| :--- | ---: |",
+      "| **Loyer** | 950 € |",
+      "| ~~Ancien~~ | 0 € |",
+      "---",
+      "> Note : chiffres issus de `Budget!B2:C10`",
+    ].join("\n");
+
+    const html = renderMarkdown(md);
+    expect(html).not.toContain("####");
+    expect(html).toContain('<h6 class="md-h4">Détail par catégorie</h6>');
+    expect(html).toContain('<table class="md-table">');
+    expect(html).toContain("<td><strong>Loyer</strong></td>");
+    expect(html).toContain("<del>Ancien</del>");
+    expect(html).toContain("<hr />");
+    expect(html).toContain("<blockquote>Note : chiffres issus de <code>Budget!B2:C10</code></blockquote>");
   });
 });
 

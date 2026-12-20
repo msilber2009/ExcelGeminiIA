@@ -5,6 +5,15 @@ import { decryptSecrets, encryptSecrets } from "./crypto/vault";
 import { buildWritePreview, executeExcelTool } from "./excel/excelExecutor";
 import { createLlmClient, formatFriendlyError } from "./llm/createLlmClient";
 import {
+  createConversationId,
+  deleteConversation,
+  deriveConversationTitle,
+  loadChatStore,
+  saveChatStore,
+  upsertConversation,
+} from "./storage/chatStore";
+import type { ChatStoreState, SavedConversation, UiTimelineItem } from "./storage/chatStore";
+import {
   DEFAULT_MODEL,
   hasStoredCredentials,
   isSecretsConfigured,
@@ -27,7 +36,12 @@ import { renderMarkdown } from "./ui/markdown";
 
 let currentSettings: AppSettings;
 let unlockedSecrets: ApiSecrets | null = null;
+let chatStore: ChatStoreState = { activeId: null, conversations: [] };
+let activeConvId: string | null = null;
+let activeConvTitle = "Nouvelle conversation";
+let activeConvCreatedAt = Date.now();
 let conversationHistory: LlmMessage[] = [];
+let activeTimeline: UiTimelineItem[] = [];
 let isBusy = false;
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -38,10 +52,11 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-function showView(view: "chat" | "settings" | "unlock"): void {
+function showView(view: "chat" | "settings" | "unlock" | "history"): void {
   byId("view-chat").classList.toggle("hidden", view !== "chat");
   byId("view-settings").classList.toggle("hidden", view !== "settings");
   byId("view-unlock").classList.toggle("hidden", view !== "unlock");
+  byId("view-history").classList.toggle("hidden", view !== "history");
 }
 
 function updateHeaderAndBanner(): void {
@@ -282,6 +297,133 @@ function readSecretsFromForm(): ApiSecrets {
   };
 }
 
+async function persistActiveConversation(): Promise<void> {
+  if (activeTimeline.length === 0) return;
+  if (!activeConvId) {
+    activeConvId = createConversationId();
+    activeConvCreatedAt = Date.now();
+  }
+  const conv: SavedConversation = {
+    id: activeConvId,
+    title: activeConvTitle,
+    createdAt: activeConvCreatedAt,
+    updatedAt: Date.now(),
+    llmHistory: conversationHistory,
+    timeline: activeTimeline,
+  };
+  chatStore = upsertConversation(chatStore, conv);
+  await saveChatStore(chatStore);
+}
+
+function renderActiveTimeline(): void {
+  const container = byId("chat-messages");
+  container.innerHTML = "";
+  if (activeTimeline.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <p class="empty-title">Prêt à piloter votre classeur</p>
+        <p class="muted">
+          Exemples : « Résume mes dépenses du mois par catégorie » ou « Crée une feuille Synthèse avec des
+          formules SUMIFS ».
+        </p>
+      </div>
+    `;
+    return;
+  }
+  for (const item of activeTimeline) {
+    if (item.kind === "user") {
+      appendUserMessage(item.text);
+    } else if (item.kind === "assistant") {
+      appendAssistantMessage(item.markdown);
+    } else if (item.kind === "tool") {
+      appendToolSummary(item.info);
+    } else if (item.kind === "error") {
+      appendErrorMessage(item.text);
+    }
+  }
+}
+
+function openConversation(conv: SavedConversation): void {
+  activeConvId = conv.id;
+  activeConvTitle = conv.title;
+  activeConvCreatedAt = conv.createdAt;
+  conversationHistory = [...conv.llmHistory];
+  activeTimeline = [...conv.timeline];
+  chatStore = { ...chatStore, activeId: conv.id };
+  void saveChatStore(chatStore);
+  renderActiveTimeline();
+  showView("chat");
+}
+
+function renderHistoryView(): void {
+  const list = byId("history-list");
+  list.innerHTML = "";
+
+  if (chatStore.conversations.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "Aucune conversation enregistrée pour le moment.";
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const conv of chatStore.conversations) {
+    const card = document.createElement("div");
+    card.className = "history-card";
+    if (conv.id === activeConvId) {
+      card.classList.add("history-active");
+    }
+
+    const main = document.createElement("div");
+    main.className = "history-main";
+
+    const title = document.createElement("div");
+    title.className = "history-title";
+    title.textContent = conv.title;
+
+    const msgCount = conv.timeline.filter((t) => t.kind === "user").length;
+    const dateStr = new Date(conv.updatedAt).toLocaleString("fr-FR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    meta.textContent = `${dateStr} · ${msgCount} question(s)${conv.id === activeConvId ? " · active" : ""}`;
+
+    main.appendChild(title);
+    main.appendChild(meta);
+    main.addEventListener("click", () => openConversation(conv));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "history-delete";
+    delBtn.title = "Supprimer cette conversation";
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const wasActive = conv.id === activeConvId;
+      chatStore = deleteConversation(chatStore, conv.id);
+      void saveChatStore(chatStore);
+      if (wasActive) {
+        const next = chatStore.conversations[0];
+        if (next) {
+          openConversation(next);
+          showView("history");
+        } else {
+          resetConversation();
+        }
+      }
+      renderHistoryView();
+    });
+
+    card.appendChild(main);
+    card.appendChild(delBtn);
+    list.appendChild(card);
+  }
+}
+
 async function handleSendMessage(): Promise<void> {
   if (isBusy) return;
   const input = byId<HTMLTextAreaElement>("chat-input");
@@ -296,7 +438,12 @@ async function handleSendMessage(): Promise<void> {
   }
 
   input.value = "";
+  if (activeTimeline.length === 0) {
+    activeConvTitle = deriveConversationTitle(text);
+  }
+  activeTimeline.push({ kind: "user", text });
   appendUserMessage(text);
+  void persistActiveConversation();
 
   isBusy = true;
   byId<HTMLButtonElement>("btn-send").disabled = true;
@@ -317,13 +464,22 @@ async function handleSendMessage(): Promise<void> {
       callbacks: {
         onStatus: (status) => setStatus(status),
         onWriteConfirm: (preview) => requestWriteConfirmation(preview),
-        onToolExecuted: (summary) => appendToolSummary(summary),
+        onToolExecuted: (summary) => {
+          activeTimeline.push({ kind: "tool", info: summary });
+          appendToolSummary(summary);
+          void persistActiveConversation();
+        },
       },
     });
     conversationHistory = turn.updatedHistory;
+    activeTimeline.push({ kind: "assistant", markdown: turn.assistantText });
     appendAssistantMessage(turn.assistantText);
+    await persistActiveConversation();
   } catch (err) {
-    appendErrorMessage(formatFriendlyError(err));
+    const friendly = formatFriendlyError(err);
+    activeTimeline.push({ kind: "error", text: friendly });
+    appendErrorMessage(friendly);
+    await persistActiveConversation();
   } finally {
     isBusy = false;
     byId<HTMLButtonElement>("btn-send").disabled = false;
@@ -332,14 +488,14 @@ async function handleSendMessage(): Promise<void> {
 }
 
 function resetConversation(): void {
+  activeConvId = null;
+  activeConvTitle = "Nouvelle conversation";
+  activeConvCreatedAt = Date.now();
   conversationHistory = [];
-  const container = byId("chat-messages");
-  container.innerHTML = `
-    <div class="empty-state">
-      <p class="empty-title">Nouvelle conversation</p>
-      <p class="muted">Posez une question ou demandez une analyse sur votre classeur Excel.</p>
-    </div>
-  `;
+  activeTimeline = [];
+  chatStore = { ...chatStore, activeId: null };
+  void saveChatStore(chatStore);
+  renderActiveTimeline();
 }
 
 function bindEvents(): void {
@@ -356,8 +512,33 @@ function bindEvents(): void {
     }
   });
 
+  byId("btn-history").addEventListener("click", () => {
+    if (!isBusy) {
+      renderHistoryView();
+      showView("history");
+    }
+  });
+
+  byId("btn-close-history").addEventListener("click", () => {
+    if (currentSettings.encryptedVault && !unlockedSecrets) {
+      showView("unlock");
+    } else {
+      showView("chat");
+    }
+  });
+
+  byId("btn-clear-history").addEventListener("click", () => {
+    chatStore = { activeId: null, conversations: [] };
+    void saveChatStore(chatStore);
+    resetConversation();
+    renderHistoryView();
+  });
+
   byId("btn-new-chat").addEventListener("click", () => {
-    if (!isBusy) resetConversation();
+    if (!isBusy) {
+      resetConversation();
+      showView("chat");
+    }
   });
 
   byId("btn-settings").addEventListener("click", () => {
@@ -538,7 +719,21 @@ function bindEvents(): void {
 
 async function initApp(): Promise<void> {
   currentSettings = await loadSettings();
+  chatStore = await loadChatStore();
   bindEvents();
+
+  // Restore last active conversation automatically (e.g. after switching Gemini <-> Claude)
+  if (chatStore.activeId) {
+    const saved = chatStore.conversations.find((c) => c.id === chatStore.activeId);
+    if (saved) {
+      activeConvId = saved.id;
+      activeConvTitle = saved.title;
+      activeConvCreatedAt = saved.createdAt;
+      conversationHistory = [...saved.llmHistory];
+      activeTimeline = [...saved.timeline];
+      renderActiveTimeline();
+    }
+  }
 
   if (currentSettings.encryptedVault) {
     unlockedSecrets = null;

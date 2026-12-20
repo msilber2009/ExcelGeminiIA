@@ -19,6 +19,9 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="btn-history" class="icon-btn" title="Historique des conversations" type="button">
+            Historique
+          </button>
           <button id="btn-new-chat" class="icon-btn" title="Nouvelle conversation" type="button">
             Nouveau
           </button>
@@ -86,6 +89,22 @@
           <button id="btn-send" type="submit" class="btn btn-primary">Envoyer</button>
         </form>
       </main>
+
+      <!-- Vue Historique des conversations -->
+      <section id="view-history" class="panel-view hidden">
+        <div class="settings-header">
+          <h2>Historique des chats</h2>
+          <div class="row-actions">
+            <button id="btn-clear-history" type="button" class="btn btn-danger-ghost">Tout effacer</button>
+            <button id="btn-close-history" type="button" class="icon-btn">Retour</button>
+          </div>
+        </div>
+        <p class="muted" style="margin-bottom: 10px">
+          Stocké uniquement en local sur ce PC. Votre conversation active est restaurée automatiquement si
+          vous basculez vers Claude ou rouvrez Excel.
+        </p>
+        <div id="history-list" class="history-list"></div>
+      </section>
 
       <!-- Vue Réglages -->
       <section id="view-settings" class="panel-view hidden">
